@@ -234,6 +234,8 @@ jobs:
 
             Pre-built kernels and modules for Annapurna Labs Alpine V2 (AL-314) SoC.
 
+            > **Linux 6.12.122 is untested on hardware.** Both legacy and FIT images built successfully for the UNVR and UDM Pro. I'm currently moving and don't have access to either device. I plan to test boot and runtime behavior in January 2027.
+
             ### Boot Image Formats
 
             Both devices use U-Boot `bootm`, but the expected image format differs.

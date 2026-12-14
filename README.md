@@ -8,6 +8,8 @@ Mainline Linux 6.12 kernel port for the **Annapurna Labs Alpine V2 (AL-314)** So
 - **QNAP TS-x32x** series NAS
 - **MikroTik RB1100AHx4** (RouterBOARD)
 
+> **Linux 6.12.122 is untested on hardware.** Both legacy and FIT images built successfully for the UNVR and UDM Pro. I'm currently moving and don't have access to either device. I plan to test boot and runtime behavior in January 2027.
+
 ## Why?
 
 Amazon acquired Annapurna Labs in 2015 and pivoted to Graviton server chips. The Alpine V2 SoC was abandoned — critical drivers were never upstreamed to mainline Linux. Existing devices are stuck on kernel 4.19 (EOL).

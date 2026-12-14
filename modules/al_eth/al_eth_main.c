@@ -837,7 +837,7 @@ al_eth_flow_ctrl_disable(struct al_eth_adapter *adapter)
 #ifdef CONFIG_PHYLIB
 static uint8_t al_eth_flow_ctrl_mutual_cap_get(struct al_eth_adapter *adapter)
 {
-	struct phy_device *phydev;
+	struct phy_device *phydev = adapter->phydev;
 
 	struct al_eth_link_config *link_config = &adapter->link_config;
 	uint8_t peer_flow_ctrl = AL_ETH_FLOW_CTRL_AUTONEG;
@@ -888,9 +888,7 @@ static int al_eth_hw_init_adapter(struct al_eth_adapter *adapter)
 	if (rc)
 		netdev_err(adapter->netdev, "%s failed at hal init!\n", __func__);
 
-	/* AXI snoop is now configured by the kernel PCI quirk
-	 * (quirk_al_alpine_snoop_enable) for ALL internal PCI devices.
-	 * No per-driver snoop setup needed. */
+	/* The internal PCIe host driver sets up AXI snooping before probe. */
 
 	if (IS_NIC(adapter->board_type)) {
 		/* in pcie NIC mode, force eth UDMA to access PCIE0 using the tgtid */

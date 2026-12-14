@@ -388,7 +388,7 @@
 		};
 
 		/* External PCIe ports 1-3 — disabled on UDM Pro */
-		pcie_external1: pcie-external1 {
+		pcie_external1: pcie@fd820000 {
 			compatible = "pci-host-ecam-generic";
 			device_type = "pci";
 			reg = <0x00 0xfd820000 0x00 0x20000>;
@@ -401,6 +401,12 @@
 			interrupt-map = <0x00 0x00 0x00 0x01
 					 &gic 0 42 IRQ_TYPE_LEVEL_HIGH>;
 			msi-parent = <&msix>;
+			ranges = <0x00000000 0x00 0xfb700000
+				  0x00 0xfb700000 0x00 0x100000>,
+				 <0x01000000 0x00 0x00020000
+				  0x00 0xc8000000 0x00 0x10000>,
+				 <0x02000000 0x00 0xc8010000
+				  0x00 0xc8010000 0x00 0x7ff0000>;
 			bus-range = <0x00 0xff>;
 			status = "disabled";
 		};
@@ -511,12 +517,18 @@
 	 * MDIO address 0x11 on the shared alpine MDIO bus.
 	 */
 	switch-chip {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
 		rtl8370mb@11 {
 			compatible = "realtek,rtl8370mb";
 			reg = <0x11>;
 			led-profile = <1>;
 
 			gmac {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
 				cpu_port@0 {
 					reg = <0>;
 					mode = "disabled";

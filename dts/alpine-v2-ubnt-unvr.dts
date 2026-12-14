@@ -441,7 +441,7 @@
 		};
 
 		/* External PCIe ports 1-3 — disabled on UNVR */
-		pcie_external1: pcie-external1 {
+		pcie_external1: pcie@fd820000 {
 			compatible = "pci-host-ecam-generic";
 			device_type = "pci";
 			reg = <0x00 0xfd820000 0x00 0x20000>;
@@ -466,7 +466,7 @@
 			status = "disabled";
 		};
 
-		pcie_external2: pcie-external2 {
+		pcie_external2: pcie@fd840000 {
 			compatible = "pci-host-ecam-generic";
 			device_type = "pci";
 			reg = <0x00 0xfd840000 0x00 0x20000>;
@@ -491,7 +491,7 @@
 			status = "disabled";
 		};
 
-		pcie_external3: pcie-external3 {
+		pcie_external3: pcie@fd900000 {
 			compatible = "pci-host-ecam-generic";
 			device_type = "pci";
 			reg = <0x00 0xfd900000 0x00 0x20000>;

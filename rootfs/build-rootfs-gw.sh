@@ -2,7 +2,7 @@
 # build-rootfs-gw.sh — Complete secfirstGW rootfs build (UDM Pro)
 #
 # Builds EVERYTHING from source in ONE script:
-#   1. Cross-compiles Linux 6.12.77 kernel + DTB + all modules (UDM Pro defconfig)
+#   1. Cross-compiles Linux 6.12 LTS kernel + DTB + all modules (UDM Pro defconfig)
 #   2. Builds sfgw binary natively on aarch64 (Docker buildx)
 #   3. Builds Alpine Linux 3.21 aarch64 rootfs with all GW packages
 #   4. Combines everything into ready-to-flash rootfs tarball
@@ -26,14 +26,14 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(dirname "${SCRIPT_DIR}")"
 
 # ─── Paths ────────────────────────────────────────────────────────────────────
-KERNEL_SRC="${PROJECT_ROOT}/kernel/reference/linux-6.12-stable"
-KERNEL_CONFIGS="${PROJECT_ROOT}/kernel/configs"
-KERNEL_MODULES_SRC="${PROJECT_ROOT}/kernel/modules"
+KVER=$(<"${PROJECT_ROOT}/kernel.version")
+KERNEL_SRC="${KERNEL_SRC:-${PROJECT_ROOT}/build/udmpro/linux-${KVER}}"
+KERNEL_CONFIGS="${PROJECT_ROOT}/configs"
+KERNEL_MODULES_SRC="${PROJECT_ROOT}/modules"
 GW_SRC="${PROJECT_ROOT}/../secfirstgw-rs"
 SSH_KEYS="${HOME}/.ssh/id_ed25519.pub"
 OUTPUT_DIR="${PROJECT_ROOT}/rootfs/output-gw"
 
-KVER="6.12.77"
 ROOT_PASSWORD="secfirstgw"
 
 # Colors
@@ -81,12 +81,12 @@ log "═════════════════════════
 if [ "${MODULES_ONLY}" = "--modules" ]; then
     # Modules-only: use cached kernel build tree from named volume
     docker run --rm \
+      -e KVER="${KVER}" \
       -v "secfirstgw-kbuild:/build:z" \
       -v "${KERNEL_MODULES_SRC}:/src/modules:ro,z" \
       -v "${OUTPUT_DIR}:/output:z" \
       debian:bookworm-slim bash -c '
     set -euo pipefail
-    KVER="6.12.77"
     apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
       bc bison flex libssl-dev libelf-dev kmod >/dev/null 2>&1
@@ -96,35 +96,22 @@ if [ "${MODULES_ONLY}" = "--modules" ]; then
     [ -f /build/vmlinux ] || { echo "ERROR: No cached kernel build. Run full build first."; exit 1; }
     cd /build
 
-    # Rebuild out-of-tree modules against cached kernel
-    KDIR=/build
-    for mod in al_eth al_dma al_ssm al_sgpo rtl8370mb; do
-      echo ">>> Building out-of-tree: ${mod}..."
-      rm -rf /tmp/${mod}
-      cp -a /src/modules/${mod} /tmp/${mod}
-      if [ "${mod}" = "rtl8370mb" ] && [ -f /tmp/al_eth/Module.symvers ]; then
-        make -C ${KDIR} M=/tmp/${mod} KBUILD_EXTRA_SYMBOLS=/tmp/al_eth/Module.symvers modules
-      else
-        make -C ${KDIR} M=/tmp/${mod} modules
-      fi
-      cp /tmp/${mod}/*.ko /output/modules-root/lib/modules/${KVER}/extra/
-      echo "    OK: $(ls /tmp/${mod}/*.ko | xargs -I{} du -h {} | cut -f1)"
-    done
-
-    depmod -b /output/modules-root ${KVER}
+    bash /src/modules/build.sh /build /output/modules-root "$KVER" al_eth al_dma al_ssm al_sgpo rtl8370mb
     echo "=== Modules-only rebuild done ==="
     '
     log "Stage 1 done (modules only)."
 else
 docker run --rm \
+  -e KVER="${KVER}" \
   -v "secfirstgw-kbuild:/build:z" \
   -v "${KERNEL_SRC}:/src/linux:ro,z" \
+  -v "${PROJECT_ROOT}/dts:/src/dts:ro,z" \
+  -v "${PROJECT_ROOT}/patches:/src/patches:ro,z" \
   -v "${KERNEL_CONFIGS}:/src/configs:ro,z" \
   -v "${KERNEL_MODULES_SRC}:/src/modules:ro,z" \
   -v "${OUTPUT_DIR}:/output:z" \
   debian:bookworm-slim bash -c '
 set -euo pipefail
-KVER="6.12.77"
 NPROC=$(nproc)
 
 # ── Install toolchain ──
@@ -132,28 +119,16 @@ echo ">>> Installing cross-compile toolchain..."
 apt-get update -qq && apt-get install -y -qq --no-install-recommends \
   build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
   bc bison flex libssl-dev libelf-dev kmod cpio device-tree-compiler \
-  python3 ca-certificates u-boot-tools gzip rsync >/dev/null 2>&1
+  python3 ca-certificates u-boot-tools gzip rsync patch >/dev/null 2>&1
 
 export ARCH=arm64
 export CROSS_COMPILE=aarch64-linux-gnu-
 
-# ── Copy kernel source (mount is read-only, use rsync for incremental) ──
-echo ">>> Syncing kernel source tree..."
-if [ -f /build/Makefile ]; then
-  echo "    (incremental update)"
-  rsync -a --delete /src/linux/ /build/
-else
-  echo "    (fresh copy)"
-  cp -a /src/linux/* /build/
-fi
+rsync -a --delete --delete-excluded --exclude=/.git /src/linux/ /build/
 cd /build
-
-# ── Apply defconfig (skip mrproper for incremental builds) ──
-echo ">>> Applying udmpro_defconfig..."
-if [ ! -f .config ]; then
-  make -s mrproper
-fi
-cp /src/configs/udmpro_defconfig arch/arm64/configs/
+make -s mrproper
+[ "$(make -s kernelversion)" = "$KVER" ] || { echo "Expected Linux $KVER"; exit 1; }
+bash /src/patches/prepare.sh /build
 make -s udmpro_defconfig
 
 # ── Build kernel Image ──
@@ -173,28 +148,7 @@ echo ">>> Installing in-tree modules..."
 make modules_install INSTALL_MOD_PATH=/output/modules-root
 
 # ── Build out-of-tree modules ──
-KDIR=/build
-
-# Build al_eth first (exports alpine_shared_mdio_bus), then dependents
-for mod in al_eth al_dma al_ssm al_sgpo rtl8370mb; do
-  echo ">>> Building out-of-tree: ${mod}..."
-  cp -a /src/modules/${mod} /tmp/${mod}
-  # rtl8370mb depends on al_eth symbols
-  if [ "${mod}" = "rtl8370mb" ] && [ -f /tmp/al_eth/Module.symvers ]; then
-    cp /tmp/al_eth/Module.symvers /tmp/${mod}/Module.symvers
-    make -C ${KDIR} M=/tmp/${mod} KBUILD_EXTRA_SYMBOLS=/tmp/al_eth/Module.symvers modules
-  else
-    make -C ${KDIR} M=/tmp/${mod} modules
-  fi
-  mkdir -p /output/modules-root/lib/modules/${KVER}/extra
-  cp /tmp/${mod}/*.ko /output/modules-root/lib/modules/${KVER}/extra/
-  echo "    OK: $(ls /tmp/${mod}/*.ko | xargs -I{} du -h {} | cut -f1)"
-done
-
-
-# ── Run depmod ──
-echo ">>> Running depmod..."
-depmod -b /output/modules-root ${KVER}
+bash /src/modules/build.sh /build /output/modules-root "$KVER" al_eth al_dma al_ssm al_sgpo rtl8370mb
 
 # ── Copy kernel artifacts ──
 echo ">>> Copying kernel artifacts..."

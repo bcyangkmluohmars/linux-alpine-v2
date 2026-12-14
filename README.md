@@ -21,8 +21,8 @@ This project provides everything needed to run a **modern Linux 6.12 LTS kernel*
 | Patch | Description |
 |-------|-------------|
 | `pcie-al-internal.c` | Internal PCIe host controller with AXI SMCC snoop + APP_CONTROL configuration. Replaces the out-of-tree `annapurna-labs,alpine-internal-pcie` driver. |
-| `pcie-al-dbi-fix.c` | DWC PCIe DBI base offset fix for external PCIe (xHCI/USB). |
-| `quirks.c` (snippet) | PCI fixup for AXI snoop on all Annapurna Labs PCI devices. |
+| `alpine-v2.patch` | Registers the board DTBs and internal PCIe driver and maps the external DWC DBI window. |
+| `prepare.sh` | Applies the patch without fuzz and installs both board configurations, device trees and the internal PCIe driver. |
 
 ### Out-of-Tree Modules (`modules/`)
 
@@ -85,35 +85,29 @@ These findings are not documented anywhere else and were discovered through firm
 
 ## Building
 
-```bash
-# Build kernel + all modules
-docker build -t alpine-v2-builder -f configs/Dockerfile .
+The default kernel is **6.12.122**. The build reads `kernel.version`. The CI matrix packages both legacy and FIT images for each board.
 
-docker run --rm \
-  -v /path/to/linux-6.12-stable:/src/linux:z \
-  -v $(pwd)/configs/unvr_defconfig:/src/unvr_defconfig:z \
-  -v $(pwd)/dts:/src/dts:z \
-  -v $(pwd)/modules:/src/modules:z \
-  -v $(pwd)/output:/output:z \
-  alpine-v2-builder bash -c '
-    cp -a /src/linux /build/linux
-    cp /src/unvr_defconfig /build/linux/arch/arm64/configs/unvr_defconfig
-    cp /src/dts/*.dts /build/linux/arch/arm64/boot/dts/amazon/
-    cd /build/linux
-    make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- unvr_defconfig
-    make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image dtbs modules
-    # Build out-of-tree modules (rtl8370mb depends on al_eth symbols)
-    for mod in al_eth al_dma al_ssm al_sgpo; do
-      cp -a /src/modules/$mod /build/$mod
-      make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- W=0 M=/build/$mod modules
-    done
-    cp -a /src/modules/rtl8370mb /build/rtl8370mb
-    make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- W=0 M=/build/rtl8370mb \
-      KBUILD_EXTRA_SYMBOLS=/build/al_eth/Module.symvers modules
-  '
+Run these commands from the repository root with the ARM64 cross toolchain, kernel build dependencies, GNU patch, kmod, curl, Git and xz installed. Use a fresh build directory per board.
+
+```bash
+set -euo pipefail
+port=$PWD
+version=$(<kernel.version)
+board=unvr  # or udmpro
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+mkdir -p "build/$board"
+cd "build/$board"
+"$port/.github/workflows/kernel-source.sh" "$version"
+tar xf "linux-$version.tar.xz"
+kdir="$PWD/linux-$version"
+"$port/patches/prepare.sh" "$kdir"
+make -C "$kdir" "${board}_defconfig"
+make -C "$kdir" -j"$(nproc)" Image dtbs modules
+make -C "$kdir" INSTALL_MOD_PATH="$PWD/output" modules_install
+"$port/modules/build.sh" "$kdir" "$PWD/output" "$version" al_eth al_dma al_ssm al_sgpo rtl8370mb
 ```
 
-For UDM Pro, replace `unvr_defconfig` with `udmpro_defconfig`.
+The boot files are in `$kdir/arch/arm64/boot/` and the staged modules are in `output/lib/modules/$version/`.
 
 ## Hardware Support Status
 

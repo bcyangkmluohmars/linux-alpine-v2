@@ -9,11 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       kernel_version:
-        description: 'Linux kernel version (e.g. 6.12.77)'
+        description: 'Linux kernel version (e.g. 6.12.122)'
         default: ''
-
-env:
-  KERNEL_VERSION: '6.12.77'
 
 jobs:
   build:
@@ -58,11 +55,11 @@ jobs:
 
       - name: Resolve kernel version
         id: resolve
+        env:
+          REQUESTED_VERSION: ${{ inputs.kernel_version }}
         run: |
-          KV="${KERNEL_VERSION}"
-          if [ -n "${{ inputs.kernel_version }}" ]; then
-            KV="${{ inputs.kernel_version }}"
-          fi
+          KV="${REQUESTED_VERSION:-$(<kernel.version)}"
+          [[ "$KV" =~ ^6\.12\.[0-9]+$ ]] || exit 1
           echo "kernel_version=${KV}" >> "$GITHUB_OUTPUT"
           echo "KERNEL_VERSION=${KV}" >> "$GITHUB_ENV"
 
@@ -72,7 +69,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             bc bison flex libssl-dev libelf-dev kmod cpio \
-            device-tree-compiler python3 u-boot-tools
+            device-tree-compiler patch xz-utils u-boot-tools
 
       - name: Cache kernel source
         uses: actions/cache@v4
@@ -83,61 +80,12 @@ jobs:
 
       - name: Download kernel source
         if: steps.kernel-cache.outputs.cache-hit != 'true'
-        run: |
-          MAJOR="${KERNEL_VERSION%%.*}"
-          curl -fLO "https://cdn.kernel.org/pub/linux/kernel/v${MAJOR}.x/linux-${KERNEL_VERSION}.tar.xz"
+        run: .github/workflows/kernel-source.sh "$KERNEL_VERSION"
 
       - name: Extract and prepare kernel tree
         run: |
           tar xf "linux-${KERNEL_VERSION}.tar.xz"
-          KDIR="linux-${KERNEL_VERSION}"
-
-          # --- Defconfig ---
-          cp configs/${{ matrix.target.defconfig }} "${KDIR}/arch/arm64/configs/${{ matrix.target.defconfig }}"
-
-          # --- Device tree sources (copy all) ---
-          cp dts/*.dts "${KDIR}/arch/arm64/boot/dts/amazon/"
-          # Register all DTS files in the Makefile
-          for dts in dts/*.dts; do
-            base="$(basename "$dts" .dts)"
-            if ! grep -q "${base}.dtb" "${KDIR}/arch/arm64/boot/dts/amazon/Makefile"; then
-              echo "dtb-\$(CONFIG_ARCH_ALPINE) += ${base}.dtb" \
-                >> "${KDIR}/arch/arm64/boot/dts/amazon/Makefile"
-            fi
-          done
-
-          # --- PCIe patches ---
-          cp patches/pcie-al-dbi-fix.c \
-            "${KDIR}/drivers/pci/controller/dwc/pcie-al.c"
-
-          cp patches/pcie-al-internal.c \
-            "${KDIR}/drivers/pci/controller/pcie-al-internal.c"
-
-          if ! grep -q 'PCIE_AL_INTERNAL' "${KDIR}/drivers/pci/controller/Makefile"; then
-            echo 'obj-$(CONFIG_PCIE_AL_INTERNAL)		+= pcie-al-internal.o' \
-              >> "${KDIR}/drivers/pci/controller/Makefile"
-          fi
-
-          if ! grep -q 'PCIE_AL_INTERNAL' "${KDIR}/drivers/pci/controller/Kconfig"; then
-            python3 -c "
-          entry = '\nconfig PCIE_AL_INTERNAL\n'
-          entry += '\tbool \"Annapurna Labs Alpine V2 internal PCIe host controller\"\n'
-          entry += '\tdepends on ARM64\n'
-          entry += '\tdepends on PCI\n'
-          entry += '\tselect PCI_HOST_COMMON\n'
-          entry += '\thelp\n'
-          entry += '\t  Internal PCIe host controller for Annapurna Labs Alpine V2 SoC.\n'
-          entry += '\t  Configures AXI SMCC snoop registers for cache-coherent DMA on\n'
-          entry += '\t  integrated peripherals (SATA, Ethernet, crypto, RAID/DMA).\n\n'
-          path = '${KDIR}/drivers/pci/controller/Kconfig'
-          with open(path) as f:
-              content = f.read()
-          pos = content.rfind('endmenu')
-          content = content[:pos] + entry + content[pos:]
-          with open(path, 'w') as f:
-              f.write(content)
-          "
-          fi
+          patches/prepare.sh "linux-${KERNEL_VERSION}"
 
       - name: Build kernel (${{ matrix.target.name }})
         run: |
@@ -203,23 +151,6 @@ jobs:
               "${KDIR}/uImage"
           fi
 
-      - name: Build out-of-tree modules
-        run: |
-          KDIR="$(pwd)/linux-${KERNEL_VERSION}"
-          for mod in al_eth al_dma al_ssm al_sgpo rtl8370mb; do
-            if [ -d "modules/${mod}" ]; then
-              MDIR="/tmp/build-${mod}"
-              cp -a "modules/${mod}" "${MDIR}"
-              EXTRA=""
-              if [ "${mod}" = "rtl8370mb" ] && [ -f /tmp/build-al_eth/Module.symvers ]; then
-                EXTRA="KBUILD_EXTRA_SYMBOLS=/tmp/build-al_eth/Module.symvers"
-              fi
-              make -C "${KDIR}" \
-                ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-                W=0 M="${MDIR}" ${EXTRA} modules
-            fi
-          done
-
       - name: Collect release artifacts
         id: collect
         run: |
@@ -242,16 +173,19 @@ jobs:
             INSTALL_MOD_STRIP=1 \
             modules_install
 
-          # --- Out-of-tree modules ---
-          MODDIR="${OUTDIR}/lib/modules/${KERNEL_VERSION}/extra"
-          mkdir -p "${MODDIR}"
-          for mod in al_eth al_dma al_ssm al_sgpo rtl8370mb; do
-            find "/tmp/build-${mod}" -name '*.ko' -exec cp {} "${MODDIR}/" \; 2>/dev/null || true
-          done
-          aarch64-linux-gnu-strip --strip-unneeded "${MODDIR}"/*.ko 2>/dev/null || true
-
-          # --- Module dependencies ---
-          depmod -b "$(pwd)/${OUTDIR}" "${KERNEL_VERSION}"
+          # --- External modules, including the shared MDIO dependency ---
+          export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KCFLAGS=-Werror=uninitialized
+          modules/build.sh "$PWD/$KDIR" "$PWD/$OUTDIR" "$KERNEL_VERSION" \
+            al_eth al_dma al_ssm al_sgpo rtl8370mb
+          # Keep __crc_* symbols for depmod and the MDIO dependency check.
+          aarch64-linux-gnu-strip --strip-debug "$OUTDIR/lib/modules/$KERNEL_VERSION/extra/"*.ko
+          depmod -b "$PWD/$OUTDIR" "$KERNEL_VERSION"
+          depmod -n -e -E "$KDIR/Module.symvers" -b "$PWD/$OUTDIR" "$KERNEL_VERSION" >/dev/null 2>depmod.log
+          depmod -n -e -F "$KDIR/System.map" -b "$PWD/$OUTDIR" "$KERNEL_VERSION" >/dev/null 2>>depmod.log
+          if [[ -s depmod.log ]]; then
+            cat depmod.log >&2
+            exit 1
+          fi
 
           # --- Cleanup symlinks ---
           rm -f "${OUTDIR}/lib/modules/${KERNEL_VERSION}/build"
@@ -305,7 +239,7 @@ jobs:
             Both devices use U-Boot `bootm`, but the expected image format differs.
             Each device/format combination is provided as a separate tarball.
 
-            **From our testing:**
+            **Previous hardware tests on 6.12.77**
             - **UNVR** booted with **legacy uImage** (load 0x08000000)
             - **UDM Pro** booted with **FIT image** (load 0x04080000, gzip, bundled DTB)
 
@@ -317,7 +251,7 @@ jobs:
 
             ### Tarballs
 
-            | Tarball | Device | Format | Status |
+            | Tarball | Device | Format | Hardware tests on 6.12.77 |
             |---------|--------|--------|--------|
             | `linux-alpine-v2-unvr-legacy-*` | UNVR | Legacy uImage | Tested, working |
             | `linux-alpine-v2-unvr-fit-*` | UNVR | FIT image | Untested |

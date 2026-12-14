@@ -41,17 +41,16 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 NAS_ROOT="$(dirname "${SCRIPT_DIR}")"
 
 # Input paths — can be overridden via environment
+KVER="${KVER:-$(cat "${NAS_ROOT}/kernel.version")}"
 KERNEL_IMAGE="${KERNEL_IMAGE:-${NAS_ROOT}/kernel/build/uImage}"
 KERNEL_DTB="${KERNEL_DTB:-${NAS_ROOT}/kernel/build/alpine-v2-ubnt-unvr.dtb}"
-KERNEL_MODULES_ROOTFS="${KERNEL_MODULES_ROOTFS:-${NAS_ROOT}/kernel/build/rootfs/lib/modules/6.12.77}"
+KERNEL_MODULES_ROOTFS="${KERNEL_MODULES_ROOTFS:-${NAS_ROOT}/kernel/build/rootfs/lib/modules/${KVER}}"
 KERNEL_MODULES_BUILD="${KERNEL_MODULES_BUILD:-${NAS_ROOT}/kernel/build}"
 ROOTFS_OUTPUT="${ROOTFS_OUTPUT:-${NAS_ROOT}/rootfs/output}"
 SECFIRSTNAS_BIN="${SECFIRSTNAS_BIN:-/gw/target/aarch64-unknown-linux-musl/release/secfirstnas}"
 WEBNAS_DIST="${WEBNAS_DIST:-/gw/web-nas/dist}"
 INITD_SCRIPT="${INITD_SCRIPT:-/gw/scripts/secfirstnas.initd}"
 OUTPUT="${OUTPUT:-/output/secfirstnas-unvr.img}"
-
-KVER="6.12.77"
 
 # Partition sizes in MB — matches Ubiquiti stock layout
 P1_START=1       # kernel
@@ -399,7 +398,7 @@ echo "  Image:    $(ls -lh "${OUTPUT}.gz" | awk '{print $5}')"
 echo "  SHA-256:  $(cat "${OUTPUT}.gz.sha256" | cut -d' ' -f1)"
 echo ""
 echo "  Contents:"
-echo "    Kernel:     uImage + DTB (6.12.77)"
+echo "    Kernel:     uImage + DTB (${KVER})"
 if [ "${HAS_ROOTFS}" -eq 1 ]; then
     echo "    Rootfs:     Alpine Linux 3.21 (aarch64)"
 else

@@ -8,8 +8,6 @@ Mainline Linux 6.12 kernel port for the **Annapurna Labs Alpine V2 (AL-314)** So
 - **QNAP TS-x32x** series NAS
 - **MikroTik RB1100AHx4** (RouterBOARD)
 
-> **Linux 6.12.122 is untested on hardware.** Both legacy and FIT images built successfully for the UNVR and UDM Pro. I'm currently moving and don't have access to either device. I plan to test boot and runtime behavior in January 2027.
-
 ## Why?
 
 Amazon acquired Annapurna Labs in 2015 and pivoted to Graviton server chips. The Alpine V2 SoC was abandoned — critical drivers were never upstreamed to mainline Linux. Existing devices are stuck on kernel 4.19 (EOL).
@@ -87,7 +85,9 @@ These findings are not documented anywhere else and were discovered through firm
 
 ## Building
 
-The default kernel is **6.12.122**. The build reads `kernel.version`. The CI matrix packages both legacy and FIT images for each board.
+The default kernel is **6.12.123**. The build reads `kernel.version`. The CI matrix packages both legacy and FIT images for each board.
+
+Release tags follow `v<kernel.version>-alpinev2`. Each download includes the board, image format and tag, for example `linux-alpine-v2-udmpro-fit-v6.12.123-alpinev2.tar.gz`.
 
 Run these commands from the repository root with the ARM64 cross toolchain, kernel build dependencies, GNU patch, kmod, curl, Git and xz installed. Use a fresh build directory per board.
 
@@ -145,8 +145,9 @@ The boot files are in `$kdir/arch/arm64/boot/` and the staged modules are in `ou
   - Fans: 3x, PWM controllable, 2600-8600 RPM
 
 - **Ubiquiti UDM Pro** (Board ID `ea15`, 4GB RAM, 2x SFP+ / 2x 1GbE / RTL8370MB switch)
-  - Kernel: 6.12.77
-  - Rootfs: Alpine Linux 3.21
+  - Kernel: 6.12.123 FIT (gzip, bundled DTB)
+  - Rootfs: Alpine Linux 3.25.1
+  - Verified reboot, management access, VLAN switching, DHCPv4 lease renewal and IPv4 and IPv6 connectivity on WAN (`eth8`).
   - Switch: RTL8370MB fully operational (8x GbE LAN, 0.15ms RTT)
   - PHY: Atheros QCA8031 (AT803X driver, needs `CONFIG_REGULATOR=y`)
   - eMMC boot via USB xHCI (ASMedia)

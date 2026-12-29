@@ -3,13 +3,13 @@ name: Build & Release
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*-alpinev2']
   pull_request:
     branches: [main]
   workflow_dispatch:
     inputs:
       kernel_version:
-        description: 'Linux kernel version (e.g. 6.12.122)'
+        description: 'Linux kernel version (e.g. 6.12.123)'
         default: ''
 
 jobs:
@@ -60,6 +60,10 @@ jobs:
         run: |
           KV="${REQUESTED_VERSION:-$(<kernel.version)}"
           [[ "$KV" =~ ^6\.12\.[0-9]+$ ]] || exit 1
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v${KV}-alpinev2" ]]; then
+            echo "::error::Expected release tag v${KV}-alpinev2 for Linux ${KV}"
+            exit 1
+          fi
           echo "kernel_version=${KV}" >> "$GITHUB_OUTPUT"
           echo "KERNEL_VERSION=${KV}" >> "$GITHUB_ENV"
 
@@ -156,7 +160,7 @@ jobs:
         run: |
           KDIR="linux-${KERNEL_VERSION}"
           REF="${GITHUB_REF_NAME}"
-          [[ "${REF}" == v* ]] || REF="dev-$(git rev-parse --short HEAD)"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || REF="dev-$(git rev-parse --short HEAD)"
 
           OUTDIR="linux-alpine-v2-${{ matrix.target.name }}-${REF}"
           mkdir -p "${OUTDIR}"
@@ -212,7 +216,7 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -234,16 +238,18 @@ jobs:
 
             Pre-built kernels and modules for Annapurna Labs Alpine V2 (AL-314) SoC.
 
-            > **Linux 6.12.122 is untested on hardware.** Both legacy and FIT images built successfully for the UNVR and UDM Pro. I'm currently moving and don't have access to either device. I plan to test boot and runtime behavior in January 2027.
+            **Tested and working on the UDM Pro** — Linux 6.12.123 booted from a
+            locally built FIT image with Alpine Linux 3.25.1. After reboot, we verified
+            management access, VLAN switching on the RTL8370MB, DHCPv4 lease renewal
+            and IPv4 and IPv6 connectivity on the WAN port.
 
             ### Boot Image Formats
 
             Both devices use U-Boot `bootm`, but the expected image format differs.
             Each device/format combination is provided as a separate tarball.
 
-            **Previous hardware tests on 6.12.77**
-            - **UNVR** booted with **legacy uImage** (load 0x08000000)
-            - **UDM Pro** booted with **FIT image** (load 0x04080000, gzip, bundled DTB)
+            - **UNVR** uses a legacy uImage loaded at `0x08000000`.
+            - **UDM Pro** loads the kernel at `0x04080000` from a FIT image with gzip compression and a bundled DTB.
 
             We provide both formats for both devices because U-Boot configurations
             can vary between firmware versions. If the default format for your device
@@ -253,11 +259,11 @@ jobs:
 
             ### Tarballs
 
-            | Tarball | Device | Format | Hardware tests on 6.12.77 |
+            | Tarball | Device | Format | Last hardware test |
             |---------|--------|--------|--------|
-            | `linux-alpine-v2-unvr-legacy-*` | UNVR | Legacy uImage | Tested, working |
+            | `linux-alpine-v2-unvr-legacy-*` | UNVR | Legacy uImage | Linux 6.12.77 |
             | `linux-alpine-v2-unvr-fit-*` | UNVR | FIT image | Untested |
-            | `linux-alpine-v2-udmpro-fit-*` | UDM Pro | FIT image | Tested, working |
+            | `linux-alpine-v2-udmpro-fit-*` | UDM Pro | FIT image | Linux 6.12.123 |
             | `linux-alpine-v2-udmpro-legacy-*` | UDM Pro | Legacy uImage | Untested |
 
             ### Contents (per tarball)

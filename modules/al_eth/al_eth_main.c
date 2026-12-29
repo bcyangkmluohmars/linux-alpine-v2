@@ -4111,15 +4111,11 @@ static int al_eth_open(struct net_device *netdev)
 	delay = msecs_to_jiffies(AL_ETH_FIRST_LINK_POLL_INTERVAL);
 #ifdef CONFIG_ARCH_ALPINE
 	if ((adapter->board_type == ALPINE_INTEGRATED) && (adapter->use_lm)) {
-		INIT_DELAYED_WORK(&adapter->link_status_task,
-				al_eth_link_status_task);
 		schedule_delayed_work(&adapter->link_status_task, delay);
 	} else
 		netif_carrier_on(adapter->netdev);
 #else
 	if (IS_NIC(adapter->board_type)) {
-		INIT_DELAYED_WORK(&adapter->link_status_task,
-				al_eth_link_status_task_nic);
 		schedule_delayed_work(&adapter->link_status_task, delay);
 	}
 #endif
@@ -5484,6 +5480,12 @@ al_eth_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 
 	al_eth_init_rings(adapter);
 	INIT_WORK(&adapter->reset_task, al_eth_reset_task);
+	/* Close cancels this work even on ports that never poll the link. */
+#ifdef CONFIG_ARCH_ALPINE
+	INIT_DELAYED_WORK(&adapter->link_status_task, al_eth_link_status_task);
+#else
+	INIT_DELAYED_WORK(&adapter->link_status_task, al_eth_link_status_task_nic);
+#endif
 
 	netdev->netdev_ops = &al_eth_netdev_ops;
 
